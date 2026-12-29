@@ -25,148 +25,177 @@ jobs:
           mkdir -p "KeyOverlay"
           cat > "KeyOverlay/build.gradle.kts" <<'@@'
           plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          id("com.android.application") version "8.5.2" apply false
+          id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           @@
           mkdir -p "KeyOverlay/app"
           cat > "KeyOverlay/app/build.gradle.kts" <<'@@'
           plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
           android {
-              namespace = "com.keyoverlay"
-              compileSdk = 34
-              defaultConfig { applicationId = "com.keyoverlay"; minSdk = 24; targetSdk = 34; versionCode = 2; versionName = "2.0" }
-              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-              kotlinOptions { jvmTarget = "17" }
+          namespace = "com.keyoverlay"
+          compileSdk = 34
+          defaultConfig { applicationId = "com.keyoverlay"; minSdk = 24; targetSdk = 34; versionCode = 3; versionName = "3.0" }
+          compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+          kotlinOptions { jvmTarget = "17" }
           }
           @@
           mkdir -p "KeyOverlay/app/src/main"
           cat > "KeyOverlay/app/src/main/AndroidManifest.xml" <<'@@'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="Hekras keyboard" android:icon="@drawable/icon"
-                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-                  <service android:name=".KeyOverlayService" android:exported="false" android:label="Hekras keyboard"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
-                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/config" />
-                  </service>
-              </application>
+          <application android:label="Hekras keyboard" android:icon="@drawable/icon"
+          android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+          <activity android:name=".MainActivity" android:exported="true">
+          <intent-filter>
+          <action android:name="android.intent.action.MAIN" />
+          <category android:name="android.intent.category.LAUNCHER" />
+          </intent-filter>
+          </activity>
+          <service android:name=".KeyOverlayService" android:exported="false" android:label="Hekras keyboard"
+          android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+          <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+          <meta-data android:name="android.accessibilityservice" android:resource="@xml/config" />
+          </service>
+          </application>
           </manifest>
           @@
           mkdir -p "KeyOverlay/app/src/main/res/xml"
           cat > "KeyOverlay/app/src/main/res/xml/config.xml" <<'@@'
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagRequestFilterKeyEvents"
-              android:canRequestFilterKeyEvents="true" />
+          android:accessibilityEventTypes="typeWindowStateChanged"
+          android:accessibilityFeedbackType="feedbackGeneric"
+          android:accessibilityFlags="flagRequestFilterKeyEvents"
+          android:canRequestFilterKeyEvents="true" />
           @@
           mkdir -p "KeyOverlay/app/src/main/java/com/keyoverlay"
           cat > "KeyOverlay/app/src/main/java/com/keyoverlay/KeyOverlayService.kt" <<'@@'
           package com.keyoverlay
-
           import android.accessibilityservice.AccessibilityService
           import android.content.SharedPreferences
-          import android.graphics.Color
+          import android.content.res.Configuration
           import android.graphics.PixelFormat
           import android.view.*
           import android.view.accessibility.AccessibilityEvent
-          import android.webkit.WebView
 
           class KeyOverlayService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
-              private lateinit var wm: WindowManager
-              private lateinit var p: SharedPreferences
-              private var web: WebView? = null
-              private val lp = WindowManager.LayoutParams(0, 0,
-                  WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT)
+          companion object {
+          var running = false
+          var listener: ((String) -> Unit)? = null
+          }
+          private lateinit var wm: WindowManager
+          private lateinit var p: SharedPreferences
+          private var view: KeysView? = null
+          private val down = HashSet<String>()
+          private var swallow = false
+          private val lp = WindowManager.LayoutParams(0, 0,
+          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT)
 
-              override fun onServiceConnected() {
-                  p = getSharedPreferences("p", MODE_PRIVATE)
-                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  lp.gravity = Gravity.TOP or Gravity.START
-                  lp.x = p.getInt("x", 40)
-                  lp.y = p.getInt("y", 500)
-                  val w = WebView(this)
-                  w.settings.javaScriptEnabled = true
-                  w.settings.allowFileAccess = true
-                  w.setBackgroundColor(Color.TRANSPARENT)
-                  w.loadUrl("file:///android_asset/overlay.html")
-                  var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
-                  w.setOnTouchListener { _, e ->
-                      if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
-                          val up = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
-                          val b = if (up) 0 else e.buttonState
-                          set("M0", b and MotionEvent.BUTTON_PRIMARY != 0)
-                          set("M1", b and MotionEvent.BUTTON_TERTIARY != 0)
-                          set("M2", b and MotionEvent.BUTTON_SECONDARY != 0)
-                      } else when (e.actionMasked) {
-                          MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
-                          MotionEvent.ACTION_MOVE -> {
-                              lp.x = ox + (e.rawX - sx).toInt()
-                              lp.y = oy + (e.rawY - sy).toInt()
-                              wm.updateViewLayout(w, lp)
-                          }
-                          MotionEvent.ACTION_UP -> p.edit().putInt("x", lp.x).putInt("y", lp.y).apply()
-                      }
-                      true
-                  }
-                  web = w
-                  layout()
-                  wm.addView(w, lp)
-                  p.registerOnSharedPreferenceChangeListener(this)
-              }
+          override fun onServiceConnected() {
+          running = true
+          p = getSharedPreferences("p", MODE_PRIVATE)
+          wm = getSystemService(WINDOW_SERVICE) as WindowManager
+          lp.gravity = Gravity.TOP or Gravity.START
+          p.registerOnSharedPreferenceChangeListener(this)
+          apply()
+          }
 
-              private fun set(c: String, on: Boolean) {
-                  web?.evaluateJavascript("setKey('$c',$on)", null)
-              }
+          private fun hide() {
+          view?.let { wm.removeView(it) }
+          view = null
+          down.clear()
+          }
+          private fun apply() {
+          if (!p.getBoolean("show", true)) { hide(); return }
+          val m = resources.displayMetrics
+          lp.width = (p.getInt("width", 420) * m.density).toInt().coerceAtMost(m.widthPixels)
+          lp.height = lp.width * 550 / 1555
+          lp.x = p.getInt("x", 40).coerceIn(0, maxOf(0, m.widthPixels - lp.width))
+          lp.y = p.getInt("y", 200).coerceIn(0, maxOf(0, m.heightPixels - lp.height))
+          lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+          if (p.getBoolean("locked", false)) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+          val old = view
+          if (old != null) {
+          wm.updateViewLayout(old, lp)
+          old.invalidate()
+          return
+          }
+          val v = KeysView(this, down)
+          var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+          v.setOnTouchListener { _, e ->
+          if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+          val up = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+          val b = if (up) 0 else e.buttonState
+          set("M0", b and MotionEvent.BUTTON_PRIMARY != 0)
+          set("M1", b and MotionEvent.BUTTON_TERTIARY != 0)
+          set("M2", b and MotionEvent.BUTTON_SECONDARY != 0)
+          } else if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+          sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y
+          } else if (e.actionMasked == MotionEvent.ACTION_MOVE) {
+          lp.x = ox + (e.rawX - sx).toInt()
+          lp.y = oy + (e.rawY - sy).toInt()
+          wm.updateViewLayout(v, lp)
+          } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+          p.edit().putInt("x", lp.x).putInt("y", lp.y).apply()
+          }
+          true
+          }
+          view = v
+          wm.addView(v, lp)
+          }
 
-              private fun layout() {
-                  val show = p.getBoolean("show", true)
-                  lp.width = (p.getInt("width", 420) * resources.displayMetrics.density).toInt()
-                  lp.height = lp.width * 550 / 1555
-                  lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                  if (p.getBoolean("locked", false) || !show) lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                  web?.visibility = if (show) View.VISIBLE else View.INVISIBLE
-              }
+          private fun set(name: String, on: Boolean) {
+          if (on) down.add(name) else down.remove(name)
+          view?.invalidate()
+          }
 
-              override fun onSharedPreferenceChanged(s: SharedPreferences?, key: String?) {
-                  if (key == "width" || key == "locked" || key == "show") {
-                      layout()
-                      web?.let { wm.updateViewLayout(it, lp) }
-                  }
-              }
+          override fun onSharedPreferenceChanged(s: SharedPreferences?, key: String?) = apply()
+          override fun onConfigurationChanged(c: Configuration) {
+          if (running) apply()
+          }
 
-              override fun onKeyEvent(e: KeyEvent): Boolean {
-                  val k = e.keyCode
-                  val c = when (k) {
-                      in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> ('a' + (k - KeyEvent.KEYCODE_A)).toString()
-                      in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_5 -> (k - KeyEvent.KEYCODE_0).toString()
-                      KeyEvent.KEYCODE_TAB -> "tab"
-                      KeyEvent.KEYCODE_CAPS_LOCK -> "caps"
-                      KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> "shift"
-                      KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> "ctrl"
-                      KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "alt"
-                      KeyEvent.KEYCODE_SPACE -> "space"
-                      else -> null
-                  }
-                  if (c != null) set(c, e.action == KeyEvent.ACTION_DOWN)
-                  return false
-              }
+          override fun onKeyEvent(e: KeyEvent): Boolean {
+          val k = e.keyCode
+          val pressed = e.action == KeyEvent.ACTION_DOWN
+          if (k == KeyEvent.KEYCODE_SPACE) {
+          if (pressed && e.isAltPressed) {
+          if (e.repeatCount == 0) {
+          swallow = true
+          p.edit().putBoolean("show", !p.getBoolean("show", true)).apply()
+          }
+          return true
+          }
+          if (swallow) {
+          if (!pressed) swallow = false
+          return true
+          }
+          }
+          val name = when (k) {
+          in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> ('a' + (k - KeyEvent.KEYCODE_A)).toString()
+          in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_5 -> (k - KeyEvent.KEYCODE_0).toString()
+          KeyEvent.KEYCODE_TAB -> "tab"
+          KeyEvent.KEYCODE_CAPS_LOCK -> "caps"
+          KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> "shift"
+          KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> "ctrl"
+          KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "alt"
+          KeyEvent.KEYCODE_SPACE -> "space"
+          else -> null
+          }
+          if (name != null) {
+          set(name, pressed)
+          if (pressed) listener?.invoke(name)
+          }
+          return false
+          }
 
-              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
-              override fun onInterrupt() {}
+          override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+          override fun onInterrupt() {}
 
-              override fun onDestroy() {
-                  web?.let { p.unregisterOnSharedPreferenceChangeListener(this); wm.removeView(it); it.destroy() }
-                  web = null
-                  super.onDestroy()
-              }
+          override fun onDestroy() {
+          if (running) p.unregisterOnSharedPreferenceChangeListener(this)
+          running = false
+          hide()
+          super.onDestroy()
+          }
           }
           @@
           mkdir -p "KeyOverlay/app/src/main/java/com/keyoverlay"
@@ -184,87 +213,173 @@ jobs:
           import android.widget.*
 
           class MainActivity : Activity() {
-              override fun onCreate(s: Bundle?) {
-                  super.onCreate(s)
-                  val p = getSharedPreferences("p", MODE_PRIVATE)
-                  val pad = (20 * resources.displayMetrics.density).toInt()
-                  val bold = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                  val root = LinearLayout(this)
-                  root.orientation = LinearLayout.VERTICAL
-                  root.setPadding(pad, pad * 2, pad, pad)
+          private var watch: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+          override fun onCreate(s: Bundle?) {
+          super.onCreate(s)
+          val p = getSharedPreferences("p", MODE_PRIVATE)
+          val pad = (20 * resources.displayMetrics.density).toInt()
+          val bold = Typeface.create("sans-serif-medium", Typeface.BOLD)
+          val root = LinearLayout(this)
+          root.orientation = LinearLayout.VERTICAL
+          root.setPadding(pad, pad * 2, pad, pad)
 
-                  fun style(v: TextView, t: String, size: Float) {
-                      v.text = t; v.textSize = size; v.typeface = bold; v.setTextColor(Color.WHITE)
-                      v.isAllCaps = false; v.setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
-                      root.addView(v)
-                  }
-                  fun button(t: String, run: () -> Unit) {
-                      val b = Button(this)
-                      style(b, t, 17f)
-                      b.backgroundTintList = ColorStateList.valueOf(Color.rgb(40, 40, 40))
-                      b.setOnClickListener { run() }
-                  }
-                  fun toggle(t: String, key: String, def: Boolean) {
-                      val w = Switch(this)
-                      style(w, t, 18f)
-                      val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-                      w.thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.GRAY))
-                      w.trackTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.DKGRAY))
-                      w.isChecked = p.getBoolean(key, def)
-                      w.setOnCheckedChangeListener { _, v -> p.edit().putBoolean(key, v).apply() }
-                  }
+          fun style(v: TextView, t: String, size: Float) {
+          v.text = t; v.textSize = size; v.typeface = bold; v.setTextColor(Color.WHITE)
+          v.isAllCaps = false; v.setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
+          v.isFocusable = false
+          root.addView(v)
+          }
+          fun button(t: String, run: () -> Unit) {
+          val b = Button(this)
+          style(b, t, 17f)
+          b.backgroundTintList = ColorStateList.valueOf(Color.rgb(40, 40, 40))
+          b.setOnClickListener { run() }
+          }
+          fun toggle(t: String, key: String, def: Boolean): Switch {
+          val w = Switch(this)
+          style(w, t, 18f)
+          val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+          w.thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.GRAY))
+          w.trackTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.DKGRAY))
+          w.isChecked = p.getBoolean(key, def)
+          w.setOnCheckedChangeListener { _, v -> p.edit().putBoolean(key, v).apply() }
+          return w
+          }
 
-                  style(TextView(this), "Hekras keyboard", 28f)
-                  toggle("Показывать клавиатуру", "show", true)
-                  toggle("Закрепить", "locked", false)
-                  style(TextView(this), "Размер", 18f)
-                  val bar = SeekBar(this)
-                  bar.max = 700
-                  bar.progress = p.getInt("width", 420) - 200
-                  bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                      override fun onProgressChanged(sb: SeekBar?, v: Int, user: Boolean) {
-                          if (user) p.edit().putInt("width", 200 + v).apply()
-                      }
-                      override fun onStartTrackingTouch(sb: SeekBar?) {}
-                      override fun onStopTrackingTouch(sb: SeekBar?) {}
-                  })
-                  root.addView(bar)
-                  button("Специальные возможности") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                  button("Инструкция") {
-                      AlertDialog.Builder(this).setTitle("Инструкция").setMessage(
-                          "1. Нажми «Специальные возможности», затем «Скачанные приложения» и включи Hekras keyboard.\n\n" +
-                          "2. Перетащи клавиатуру пальцем на место.\n\n" +
-                          "3. Включи «Закрепить», чтобы касания проходили в игру.\n\n" +
-                          "Кнопки мыши подсвечиваются, только пока курсор над клавиатурой и она не закреплена."
-                      ).setPositiveButton("Понятно", null).show()
-                  }
-                  val scroll = ScrollView(this)
-                  scroll.setBackgroundColor(Color.BLACK)
-                  scroll.addView(root)
-                  setContentView(scroll)
-              }
+          style(TextView(this), "Hekras keyboard", 28f)
+          val showSwitch = toggle("Показывать (Alt + пробел)", "show", true)
+          watch = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+          if (key == "show") showSwitch.isChecked = p.getBoolean("show", true)
+          }
+          p.registerOnSharedPreferenceChangeListener(watch)
+          toggle("Закрепить", "locked", false)
+          toggle("Подсветка", "glow", true)
+          toggle("Прозрачные клавиши", "clear", false)
+          style(TextView(this), "Цвет подсветки (в самом конце белый)", 18f)
+          val color = SeekBar(this)
+          color.max = 360
+          color.progress = p.getInt("hue", 200)
+          color.isFocusable = false
+          fun paintBar(v: Int) {
+          val c = if (v >= 360) Color.WHITE else Color.HSVToColor(floatArrayOf(v.toFloat(), 1f, 1f))
+          color.thumbTintList = ColorStateList.valueOf(c)
+          color.progressTintList = ColorStateList.valueOf(c)
+          }
+          paintBar(color.progress)
+          color.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+          override fun onProgressChanged(sb: SeekBar?, v: Int, user: Boolean) {
+          paintBar(v)
+          if (user) p.edit().putInt("hue", v).apply()
+          }
+          override fun onStartTrackingTouch(sb: SeekBar?) {}
+          override fun onStopTrackingTouch(sb: SeekBar?) {}
+          })
+          root.addView(color)
+          style(TextView(this), "Размер", 18f)
+          val bar = SeekBar(this)
+          bar.max = 700
+          bar.progress = p.getInt("width", 420) - 200
+          bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+          override fun onProgressChanged(sb: SeekBar?, v: Int, user: Boolean) {
+          if (user) p.edit().putInt("width", 200 + v).apply()
+          }
+          override fun onStartTrackingTouch(sb: SeekBar?) {}
+          override fun onStopTrackingTouch(sb: SeekBar?) {}
+          })
+          bar.isFocusable = false
+          root.addView(bar)
+          button("Вернуть клавиатуру на экран") {
+          p.edit().putInt("x", 40).putInt("y", 200).putBoolean("locked", false).putBoolean("show", true).apply()
+          recreate()
+          }
+          val status = TextView(this)
+          style(status, "", 16f)
+          status.text = if (KeyOverlayService.running) "Служба работает. Нажми клавишу для проверки" else "Служба выключена"
+          KeyOverlayService.listener = { status.text = "Клавиша получена: $it" }
+          button("Специальные возможности") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+          button("Инструкция") {
+          AlertDialog.Builder(this).setTitle("Инструкция").setMessage(
+          "1. Нажми «Специальные возможности», затем «Скачанные приложения» и включи Hekras keyboard.\n\n" +
+          "2. Перетащи клавиатуру пальцем на место.\n\n" +
+          "3. Включи «Закрепить», чтобы касания проходили в игру.\n\n" +
+          "Alt + пробел убирает и возвращает клавиатуру.\\n\\nКнопки мыши подсвечиваются, только пока курсор над клавиатурой и она не закреплена."
+          ).setPositiveButton("Понятно", null).show()
+          }
+          val scroll = ScrollView(this)
+          scroll.setBackgroundColor(Color.BLACK)
+          scroll.addView(root)
+          setContentView(scroll)
+          }
           }
           @@
-          mkdir -p "KeyOverlay/app/src/main/assets"
-          cat > "KeyOverlay/app/src/main/assets/overlay.html" <<'@@'
-          <meta name="viewport" content="width=device-width">
-          <style>body{margin:0;background:transparent;overflow:hidden}#k{position:relative;width:1555px;height:550px;transform-origin:0 0;background:url(up.png)}
-          i{position:absolute;display:none;background-image:url(down.png)}</style>
-          <div id="k"></div>
-          <script>
-          var k=document.getElementById('k');
-          "1,197,6,174,104,18 2,376,6,175,104,18 3,556,6,174,104,18 4,736,6,179,104,18 5,920,6,177,104,18 tab,7,111,261,106,18 q,273,111,179,106,18 w,457,111,179,106,18 e,642,111,179,106,18 r,826,111,178,106,18 t,1011,111,183,106,18 caps,4,220,305,107,18 a,316,220,180,107,18 s,503,220,177,107,18 d,686,220,175,107,18 f,868,220,176,107,18 g,1050,220,166,107,18 shift,4,330,398,107,18 z,407,330,178,107,18 x,591,330,178,107,18 c,774,330,180,107,18 v,960,330,185,107,18 ctrl,4,439,272,106,18 alt,455,439,260,106,18 space,725,439,499,106,18 M0,1282,14,132,242,60 M2,1416,14,132,242,60 M1,1396,65,38,92,18".split(' ').forEach(function(s){
-            var a=s.split(','),e=document.createElement('i');
-            e.id=a[0];
-            e.style.cssText='left:'+a[1]+'px;top:'+a[2]+'px;width:'+a[3]+'px;height:'+a[4]+'px;border-radius:'+a[5]+'px;background-position:-'+a[1]+'px -'+a[2]+'px';
-            k.appendChild(e);
-          });
-          function setKey(c,on){var e=document.getElementById(c);if(e)e.style.display=on?'block':'none';}
-          function fit(){k.style.transform='scale('+innerWidth/1555+')';}
-          onresize=fit;fit();
-          </script>
+          mkdir -p "KeyOverlay/app/src/main/java/com/keyoverlay"
+          cat > "KeyOverlay/app/src/main/java/com/keyoverlay/KeysView.kt" <<'@@'
+          package com.keyoverlay
+          import android.content.Context
+          import android.graphics.*
+          import android.view.View
+
+          class KeysView(c: Context, private val down: Set<String>) : View(c) {
+          private val prefs = c.getSharedPreferences("p", Context.MODE_PRIVATE)
+          private val normal = BitmapFactory.decodeStream(c.assets.open("up.png"))
+          private val dark = BitmapFactory.decodeStream(c.assets.open("down.png"))
+          private val keys = "1,197,6,371,110 2,376,6,551,110 3,556,6,730,110 4,736,6,915,110 5,920,6,1097,110 tab,7,111,268,217 q,273,111,452,217 w,457,111,636,217 e,642,111,821,217 r,826,111,1004,217 t,1011,111,1194,217 caps,4,220,309,327 a,316,220,496,327 s,503,220,680,327 d,686,220,861,327 f,868,220,1044,327 g,1050,220,1216,327 shift,4,330,402,437 z,407,330,585,437 x,591,330,769,437 c,774,330,954,437 v,960,330,1145,437 ctrl,4,439,276,545 alt,455,439,715,545 space,725,439,1224,545 M0,1282,14,1414,256 M2,1416,14,1548,256 M1,1396,65,1434,157".split(" ").map {
+          val a = it.split(",")
+          a[0] to RectF(a[1].toFloat(), a[2].toFloat(), a[3].toFloat(), a[4].toFloat())
+          }
+          private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+          init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+          private fun box(canvas: Canvas, r: RectF, color: Int, style: Paint.Style, round: Float) {
+          paint.color = color
+          paint.style = style
+          paint.strokeWidth = 5f
+          canvas.drawRoundRect(r, round, round, paint)
+          }
+
+          override fun onDraw(canvas: Canvas) {
+          canvas.scale(width / 1555f, width / 1555f)
+          val clear = prefs.getBoolean("clear", false)
+          val glow = prefs.getBoolean("glow", true)
+          val hue = prefs.getInt("hue", 200)
+          val light = if (hue >= 360) Color.WHITE else Color.HSVToColor(floatArrayOf(hue.toFloat(), 1f, 1f))
+          if (!clear) canvas.drawBitmap(normal, 0f, 0f, null)
+          else box(canvas, RectF(1282f, 14f, 1548f, 520f), Color.WHITE, Paint.Style.STROKE, 130f)
+          for ((name, r) in keys) {
+          val mouse = name.startsWith("M")
+          val round = if (name == "M0" || name == "M2") 60f else 18f
+          val on = name in down
+          val inner = RectF(r.left + 6, r.top + 6, r.right - 6, r.bottom - 10)
+          if (clear) {
+          box(canvas, RectF(inner.left, inner.top + 9, inner.right, inner.bottom + 9), Color.GRAY, Paint.Style.STROKE, round)
+          if (on) box(canvas, inner, if (glow) light else Color.WHITE, Paint.Style.FILL, round)
+          box(canvas, inner, Color.WHITE, Paint.Style.STROKE, round)
+          if (!mouse && name != "space") {
+          paint.style = Paint.Style.FILL
+          paint.color = if (on) Color.BLACK else Color.WHITE
+          paint.textSize = 46f
+          paint.typeface = Typeface.DEFAULT_BOLD
+          paint.textAlign = Paint.Align.CENTER
+          canvas.drawText(name, inner.centerX(), inner.centerY() + 15, paint)
+          }
+          } else if (on) {
+          canvas.save()
+          val path = Path()
+          path.addRoundRect(r, round, round, Path.Direction.CW)
+          canvas.clipPath(path)
+          canvas.drawBitmap(dark, 0f, 0f, null)
+          canvas.restore()
+          }
+          if (glow && !mouse) {
+          paint.setShadowLayer(18f, 0f, 0f, light)
+          box(canvas, inner, light, Paint.Style.STROKE, round)
+          paint.clearShadowLayer()
+          }
+          }
+          }
+          }
           @@
-          mkdir -p KeyOverlay/app/src/main/res/drawable
+          mkdir -p KeyOverlay/app/src/main/res/drawable KeyOverlay/app/src/main/assets
       - name: Pictures
         run: |
           pip install --break-system-packages pillow
