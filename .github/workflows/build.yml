@@ -1,1 +1,372 @@
-1
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Create project
+        run: |
+          mkdir -p "KeyOverlay"
+          cat > "KeyOverlay/settings.gradle.kts" <<'@@END@@'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "KeyOverlay"
+          include(":app")
+          @@END@@
+          mkdir -p "KeyOverlay"
+          cat > "KeyOverlay/build.gradle.kts" <<'@@END@@'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          @@END@@
+          mkdir -p "KeyOverlay/app"
+          cat > "KeyOverlay/app/build.gradle.kts" <<'@@END@@'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.keyoverlay"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.keyoverlay"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          @@END@@
+          mkdir -p "KeyOverlay/app/src/main"
+          cat > "KeyOverlay/app/src/main/AndroidManifest.xml" <<'@@END@@'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.DeviceDefault.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".KeyOverlayService"
+                      android:exported="false"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_config" />
+                  </service>
+              </application>
+          </manifest>
+          @@END@@
+          mkdir -p "KeyOverlay/app/src/main/res/values"
+          cat > "KeyOverlay/app/src/main/res/values/strings.xml" <<'@@END@@'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Показ клавиш</string>
+              <string name="desc">Показывает нажатые клавиши поверх игры. Ничего не сохраняет и не отправляет.</string>
+          </resources>
+          @@END@@
+          mkdir -p "KeyOverlay/app/src/main/res/xml"
+          cat > "KeyOverlay/app/src/main/res/xml/accessibility_config.xml" <<'@@END@@'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagRequestFilterKeyEvents"
+              android:canRequestFilterKeyEvents="true"
+              android:description="@string/desc" />
+          @@END@@
+          mkdir -p "KeyOverlay/app/src/main/assets"
+          cat > "KeyOverlay/app/src/main/assets/overlay.html" <<'@@END@@'
+          <!DOCTYPE html>
+          <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Проверка клавиатуры и мыши</title>
+          <style>
+          html,body{margin:0;height:100%;background:transparent;color:#ddd;font:16px sans-serif;overflow:hidden;user-select:none}
+          body{display:block}
+          #wrap{position:relative}
+          #kbm{position:absolute;left:max(10px,env(safe-area-inset-left,0px));bottom:calc(env(safe-area-inset-bottom,0px) + 10px);width:304px;height:160px;transform-origin:left bottom;pointer-events:none;opacity:.88;font:700 16px sans-serif}
+          #kbm[hidden]{display:none}
+          #kbm svg{position:absolute;right:0;top:0;width:96px;height:160px}
+          #kbm .mb{fill:#d9d9d6}#kbm .mb.on{fill:#0c0c0c}
+          #kbm{position:absolute;left:0;top:0;bottom:auto;transform-origin:left top;opacity:1}
+          #kbm{width:953px;height:310px}
+          #kbm svg{width:186px;height:310px}
+          /* объёмные клавиши: бока, приподнятая верхняя грань, при нажатии клавиша уходит вниз */
+          #kbm b{position:absolute;box-sizing:border-box;height:53px;display:flex;align-items:center;justify-content:center;padding:0 0 2px;border:solid;border-width:2px 17px 7px 6px;border-color:#fff #d6d6d6 #b8b8b8 #f1f1f1;border-radius:7px;background:#dadada;box-shadow:0 5px 0 #7e7e7e,0 9px 9px rgba(0,0,0,.65);color:#262626;font:400 21px Arial,Helvetica,sans-serif;pointer-events:auto;touch-action:none;transition:transform .05s,box-shadow .05s}
+          #kbm b::before{content:"";position:absolute;inset:0;border-radius:5px;background:linear-gradient(135deg,#f1f1f1,#dbdbdb 55%,#c6c6c6);box-shadow:inset 1px 1px 0 #fff,1px 2px 3px rgba(0,0,0,.32)}
+          #kbm b:is([data-c^=Key],[data-c^=Digit])::after{content:"";position:absolute;left:5px;top:5px;bottom:5px;width:2px;background:#b9b9b9;box-shadow:-2px 0 0 #f7f7f7}
+          #kbm i{position:relative;font-style:normal;transform:scaleX(1.3);-webkit-text-stroke:.3px currentColor}
+          #kbm b svg{position:relative;width:23px;height:28px}
+          #kbm b[data-c=Shift] svg{width:30px;height:30px}
+          #kbm b[data-c^=Digit]{font-size:28px}
+          #kbm b:is([data-c=Tab],[data-c=Control],[data-c=Alt]){font-size:19px;padding-bottom:9px}
+          #kbm b:is([data-c=Shift],[data-c=Space])::before{background:linear-gradient(135deg,#e5e5e5,#d5d6d6 55%,#c2c3c3)}
+          #kbm b[data-c=Space]{border-right-width:13px}
+          #kbm b.on{transform:translateY(4px);border-color:#4a4a4a #222 #151515 #3a3a3a;background:#161616;box-shadow:0 1px 0 #000,0 2px 3px rgba(0,0,0,.6);color:#fff}
+          #kbm b.on::before{background:#0c0c0c;box-shadow:none}
+          #kbm b.on::after{background:#444;box-shadow:none}
+          </style></head><body>
+          <div id="wrap"><div id="kbm"><b data-c="Digit1" style="left:111.0px;top:0.0px;width:106.4px"><i>1</i></b><b data-c="Digit2" style="left:222.0px;top:0.0px;width:107.1px"><i>2</i></b><b data-c="Digit3" style="left:332.9px;top:0.0px;width:107.1px"><i>3</i></b><b data-c="Digit4" style="left:443.9px;top:0.0px;width:107.1px"><i>4</i></b><b data-c="Digit5" style="left:554.9px;top:0.0px;width:106.4px"><i>5</i></b><b data-c="Tab" style="left:0.0px;top:62.3px;width:166.1px"><i>tab</i></b><b data-c="KeyQ" style="left:170.7px;top:62.3px;width:106.4px"><i>q</i></b><b data-c="KeyW" style="left:281.7px;top:62.3px;width:107.1px"><i>w</i></b><b data-c="KeyE" style="left:393.3px;top:62.3px;width:106.4px"><i>e</i></b><b data-c="KeyR" style="left:504.3px;top:62.3px;width:106.4px"><i>r</i></b><b data-c="KeyT" style="left:615.3px;top:62.3px;width:107.1px"><i>t</i></b><b data-c="CapsLock" style="left:0.0px;top:124.6px;width:197.9px"><svg viewBox="0 0 20 24" aria-label="Caps Lock"><path d="M6 11V7.500a4 4 0 0 1 8 0V11" fill="none" stroke="currentColor" stroke-width="2.4"/><path fill="currentColor" fill-rule="evenodd" d="M4.500 10.500h11a2.500 2.500 0 0 1 2.500 2.500v7a2.500 2.500 0 0 1-2.500 2.500h-11a2.500 2.500 0 0 1-2.500-2.500v-7a2.500 2.500 0 0 1 2.500-2.500zM10 14.200a1.800 1.800 0 0 0-.9 3.360V19.500h1.800v-1.940a1.800 1.800 0 0 0-.9-3.360z"/></svg></b><b data-c="KeyA" style="left:202.5px;top:124.6px;width:105.8px"><i>a</i></b><b data-c="KeyS" style="left:313.5px;top:124.6px;width:105.8px"><i>s</i></b><b data-c="KeyD" style="left:424.4px;top:124.6px;width:105.8px"><i>d</i></b><b data-c="KeyF" style="left:534.8px;top:124.6px;width:106.4px"><i>f</i></b><b data-c="KeyG" style="left:645.8px;top:124.6px;width:107.1px"><i>g</i></b><b data-c="Shift" style="left:0.0px;top:187.6px;width:249.2px"><svg viewBox="0 0 24 24" aria-label="Shift"><path d="M12 2.500L22 12.500H17V21.500H7V12.500H2Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></b><b data-c="KeyZ" style="left:254.4px;top:187.6px;width:105.8px"><i>z</i></b><b data-c="KeyX" style="left:365.4px;top:187.6px;width:105.8px"><i>x</i></b><b data-c="KeyC" style="left:476.4px;top:187.6px;width:105.8px"><i>c</i></b><b data-c="KeyV" style="left:587.3px;top:187.6px;width:107.1px"><i>v</i></b><b data-c="Control" style="left:0.0px;top:250.5px;width:166.8px"><i>ctrl</i></b><b data-c="Alt" style="left:277.8px;top:250.5px;width:164.8px"><i>alt</i></b><b data-c="Space" style="left:447.8px;top:250.5px;width:305.0px"></b><svg viewBox="0 0 96 160"><path class="mb" d="M48 4Q18 4 10 22Q2 75 8 120Q16 156 48 156Q80 156 88 120Q94 75 86 22Q78 4 48 4Z"/><path class="mb" data-b="0" d="M45 5Q19 6 11 22L9 62H45Z" stroke="#999"/><path class="mb" data-b="2" d="M51 5Q77 6 85 22L87 62H51Z" stroke="#999"/><rect x="43" y="18" width="10" height="28" rx="5" fill="#555"/><circle cx="48" cy="112" r="30" fill="none" stroke="#111" stroke-width="4"/><circle id="mdot" cx="48" cy="112" r="6" fill="#111"/></svg></div></div>
+          <script>
+          var $=function(id){return document.getElementById(id);};
+          /* экранная клавиатура и мышь */
+          (function(){
+            var box=$('kbm'),dot=$('mdot'),dx=0,dy=0,lx=null,ly=null,t=0;
+            function all(q,f){Array.prototype.forEach.call(document.querySelectorAll(q),f);}
+            function light(q,v){var el=box.querySelector(q);if(el)el.classList.toggle('on',v);}
+            function key(e,v){light('[data-c="'+e.code.replace(/^(Shift|Control|Alt)(Left|Right)$/,'$1')+'"]',v);}
+            window.addEventListener('keydown',function(e){key(e,true);},true);
+            window.addEventListener('keyup',function(e){key(e,false);},true);
+            function btn(e,v){if(e.pointerType!=='touch')light('[data-b="'+e.button+'"]',v);}
+            window.addEventListener('pointerdown',function(e){btn(e,true);},true);
+            window.addEventListener('pointerup',function(e){btn(e,false);},true);
+            window.addEventListener('pointermove',function(e){
+              if(e.pointerType==='touch')return;
+              var mx=e.movementX||(lx===null?0:e.clientX-lx),my=e.movementY||(ly===null?0:e.clientY-ly);
+              lx=e.clientX;ly=e.clientY;
+              dx+=mx;dy+=my;var d=Math.hypot(dx,dy);if(d>21){dx*=21/d;dy*=21/d;}
+              dot.setAttribute('cx',48+dx);dot.setAttribute('cy',112+dy);
+              clearTimeout(t);t=setTimeout(function(){dx=dy=0;dot.setAttribute('cx',48);dot.setAttribute('cy',112);},120);
+            },true);
+            window.addEventListener('blur',function(){all('#kbm .on',function(el){el.classList.remove('on');});});
+          })();
+          function fit(){var k=Math.min(innerWidth/953,innerHeight/310);$('kbm').style.transform='scale('+k+')';$('wrap').style.width=953*k+'px';$('wrap').style.height=310*k+'px';}
+          addEventListener('resize',fit);fit();
+          addEventListener('contextmenu',function(e){e.preventDefault();});
+          Array.prototype.forEach.call(document.querySelectorAll('#kbm b'),function(el){
+            el.addEventListener('pointerdown',function(){el.classList.add('on');});
+            ['pointerup','pointercancel','pointerleave'].forEach(function(n){el.addEventListener(n,function(){el.classList.remove('on');});});
+          });
+          window.setKey=function(c,v){var el=document.querySelector('#kbm [data-c="'+c+'"]');if(el)el.classList.toggle('on',v);};
+          </script></body></html>
+          @@END@@
+          mkdir -p "KeyOverlay/app/src/main/java/com/keyoverlay"
+          cat > "KeyOverlay/app/src/main/java/com/keyoverlay/KeyOverlayService.kt" <<'@@END@@'
+          package com.keyoverlay
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.Context
+          import android.content.SharedPreferences
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.view.Gravity
+          import android.view.KeyEvent
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.webkit.WebView
+
+          class KeyOverlayService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
+
+              private lateinit var wm: WindowManager
+              private lateinit var prefs: SharedPreferences
+              private lateinit var lp: WindowManager.LayoutParams
+              private var web: WebView? = null
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
+                  wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.TOP or Gravity.START
+                  lp.x = prefs.getInt("x", 40)
+                  lp.y = prefs.getInt("y", 40)
+                  computeLayout()
+
+                  val w = WebView(this)
+                  w.settings.javaScriptEnabled = true
+                  w.setBackgroundColor(Color.TRANSPARENT)
+                  w.isVerticalScrollBarEnabled = false
+                  w.isHorizontalScrollBarEnabled = false
+                  w.loadUrl("file:///android_asset/overlay.html")
+                  w.visibility = if (prefs.getBoolean("show", true)) View.VISIBLE else View.INVISIBLE
+
+                  var sx = 0f
+                  var sy = 0f
+                  var ox = 0
+                  var oy = 0
+                  w.setOnTouchListener { _, e ->
+                      when (e.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              lp.x = ox + (e.rawX - sx).toInt()
+                              lp.y = oy + (e.rawY - sy).toInt()
+                              wm.updateViewLayout(w, lp)
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              prefs.edit().putInt("x", lp.x).putInt("y", lp.y).apply()
+                          }
+                      }
+                      true
+                  }
+                  web = w
+                  wm.addView(w, lp)
+                  prefs.registerOnSharedPreferenceChangeListener(this)
+              }
+              private fun computeLayout() {
+                  val d = resources.displayMetrics.density
+                  lp.width = (prefs.getInt("width", 360) * d).toInt()
+                  lp.height = (lp.width * 310f / 953f).toInt()
+                  var f = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                  if (prefs.getBoolean("locked", false) || !prefs.getBoolean("show", true)) {
+                      f = f or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  }
+                  lp.flags = f
+              }
+
+              override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
+                  if (key == "width" || key == "locked" || key == "show") {
+                      val w = web ?: return
+                      computeLayout()
+                      w.visibility = if (prefs.getBoolean("show", true)) View.VISIBLE else View.INVISIBLE
+                      wm.updateViewLayout(w, lp)
+                  }
+              }
+
+              override fun onKeyEvent(event: KeyEvent): Boolean {
+                  val code = codeFor(event.keyCode)
+                  if (code != null) {
+                      val down = event.action == KeyEvent.ACTION_DOWN
+                      web?.post { web?.evaluateJavascript("setKey('$code',$down)", null) }
+                  }
+                  return false
+              }
+
+              private fun codeFor(k: Int): String? = when (k) {
+                  in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> "Key" + ('A' + (k - KeyEvent.KEYCODE_A))
+                  in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> "Digit" + (k - KeyEvent.KEYCODE_0)
+                  KeyEvent.KEYCODE_TAB -> "Tab"
+                  KeyEvent.KEYCODE_CAPS_LOCK -> "CapsLock"
+                  KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> "Shift"
+                  KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> "Control"
+                  KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "Alt"
+                  KeyEvent.KEYCODE_SPACE -> "Space"
+                  else -> null
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(this)
+                  web?.let {
+                      try { wm.removeView(it) } catch (_: Exception) {}
+                      it.destroy()
+                  }
+                  web = null
+                  super.onDestroy()
+              }
+          }
+          @@END@@
+          mkdir -p "KeyOverlay/app/src/main/java/com/keyoverlay"
+          cat > "KeyOverlay/app/src/main/java/com/keyoverlay/MainActivity.kt" <<'@@END@@'
+          package com.keyoverlay
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val p = getSharedPreferences("p", MODE_PRIVATE)
+                  val pad = (16 * resources.displayMetrics.density).toInt()
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(pad, pad, pad, pad)
+                  }
+                  fun label(t: String) = TextView(this).apply {
+                      text = t
+                      textSize = 16f
+                      setPadding(0, pad / 2, 0, pad / 2)
+                  }
+
+                  root.addView(label("1. Включи службу «Показ клавиш» в специальных возможностях."))
+                  root.addView(Button(this).apply {
+                      text = "Открыть специальные возможности"
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  })
+
+                  root.addView(label("2. Размер окна"))
+                  root.addView(SeekBar(this).apply {
+                      max = 900
+                      progress = p.getInt("width", 360) - 200
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
+                              if (fromUser) p.edit().putInt("width", 200 + pr).apply()
+                          }
+                          override fun onStartTrackingTouch(sb: SeekBar?) {}
+                          override fun onStopTrackingTouch(sb: SeekBar?) {}
+                      })
+                  })
+
+                  root.addView(label("3. Поставь окно пальцем на место и закрепи."))
+                  root.addView(Switch(this).apply {
+                      text = "Закрепить (касания проходят насквозь)"
+                      isChecked = p.getBoolean("locked", false)
+                      setOnCheckedChangeListener { _, v -> p.edit().putBoolean("locked", v).apply() }
+                  })
+                  root.addView(Switch(this).apply {
+                      text = "Показывать клавиатуру"
+                      isChecked = p.getBoolean("show", true)
+                      setOnCheckedChangeListener { _, v -> p.edit().putBoolean("show", v).apply() }
+                  })
+
+                  setContentView(ScrollView(this).apply { addView(root) })
+              }
+          }
+          @@END@@
+      - name: Build
+        run: gradle -p KeyOverlay assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyOverlay-apk
+          path: KeyOverlay/app/build/outputs/apk/debug/app-debug.apk
+          
+
