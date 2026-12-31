@@ -35,7 +35,7 @@ jobs:
           android {
           namespace = "com.keyoverlay"
           compileSdk = 34
-          defaultConfig { applicationId = "com.keyoverlay"; minSdk = 24; targetSdk = 34; versionCode = 3; versionName = "3.0" }
+          defaultConfig { applicationId = "com.keyoverlay"; minSdk = 24; targetSdk = 34; versionCode = 4; versionName = "4.0" }
           compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
           kotlinOptions { jvmTarget = "17" }
           }
@@ -255,6 +255,17 @@ jobs:
           toggle("Закрепить", "locked", false)
           toggle("Подсветка", "glow", true)
           toggle("Прозрачные клавиши", "clear", false)
+          toggle("Нажатие: клавиша зажимается", "sink", true)
+          toggle("Нажатие: клавиша чернеет", "black", true)
+          button("Убрать клавиши") {
+          val names = "1 2 3 4 5 tab q w e r t caps a s d f g shift z x c v ctrl alt space".split(" ").toTypedArray()
+          val hidden = HashSet<String>(p.getStringSet("hidden", null) ?: emptySet<String>())
+          val marked = BooleanArray(names.size) { names[it] in hidden }
+          AlertDialog.Builder(this).setTitle("Отметь, какие убрать")
+          .setMultiChoiceItems(names, marked) { _, i, on -> if (on) hidden.add(names[i]) else hidden.remove(names[i]) }
+          .setPositiveButton("Готово") { _, _ -> p.edit().putStringSet("hidden", hidden).apply() }
+          .show()
+          }
           style(TextView(this), "Цвет подсветки (в самом конце белый)", 18f)
           val color = SeekBar(this)
           color.max = 360
@@ -343,25 +354,38 @@ jobs:
           val glow = prefs.getBoolean("glow", true)
           val hue = prefs.getInt("hue", 200)
           val light = if (hue >= 360) Color.WHITE else Color.HSVToColor(floatArrayOf(hue.toFloat(), 1f, 1f))
-          if (!clear) canvas.drawBitmap(normal, 0f, 0f, null)
-          else box(canvas, RectF(1282f, 14f, 1548f, 520f), Color.WHITE, Paint.Style.STROKE, 130f)
+          if (clear) box(canvas, RectF(1282f, 14f, 1548f, 520f), Color.WHITE, Paint.Style.STROKE, 130f)
+          else {
+          val body = Rect(1273, 0, 1555, 550)
+          canvas.drawBitmap(normal, body, body, null)
+          }
+          val sink = prefs.getBoolean("sink", true)
+          val black = prefs.getBoolean("black", true)
+          val hidden = prefs.getStringSet("hidden", null) ?: emptySet<String>()
           for ((name, r) in keys) {
+          if (name in hidden) continue
           val mouse = name.startsWith("M")
           val round = if (name == "M0" || name == "M2") 60f else 18f
           val on = name in down
           val inner = RectF(r.left + 6, r.top + 6, r.right - 6, r.bottom - 10)
+          canvas.save()
+          if (on && sink && !mouse) canvas.translate(0f, 12f)
           if (clear) {
           box(canvas, RectF(inner.left, inner.top + 9, inner.right, inner.bottom + 9), Color.GRAY, Paint.Style.STROKE, round)
-          if (on) box(canvas, inner, if (glow) light else Color.WHITE, Paint.Style.FILL, round)
+          if (on) box(canvas, inner, if (black) Color.BLACK else 0x99FFFFFF.toInt(), Paint.Style.FILL, round)
           box(canvas, inner, Color.WHITE, Paint.Style.STROKE, round)
           if (!mouse && name != "space") {
           paint.style = Paint.Style.FILL
-          paint.color = if (on) Color.BLACK else Color.WHITE
+          paint.color = Color.WHITE
           paint.textSize = 46f
           paint.typeface = Typeface.DEFAULT_BOLD
           paint.textAlign = Paint.Align.CENTER
           canvas.drawText(name, inner.centerX(), inner.centerY() + 15, paint)
           }
+          } else if (!mouse) {
+          val part = Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+          canvas.drawBitmap(if (on && black) dark else normal, part, r, null)
+          if (on && !black) box(canvas, inner, 0x33000000, Paint.Style.FILL, round)
           } else if (on) {
           canvas.save()
           val path = Path()
@@ -375,6 +399,7 @@ jobs:
           box(canvas, inner, light, Paint.Style.STROKE, round)
           paint.clearShadowLayer()
           }
+          canvas.restore()
           }
           }
           }
